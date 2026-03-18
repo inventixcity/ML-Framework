@@ -310,9 +310,7 @@ Recommended contribution areas:
 - Expanded calibration algorithms
 - Documentation and usage examples
 
-## License
 
-Add your license file and update this section accordingly.
 
 ## Documentation References
 
@@ -329,4 +327,4 @@ The following references were used to guide implementation details and technical
 - IEEE 754 floating-point standard overview: https://ieeexplore.ieee.org/document/8766229
 - CRC background and polynomial references: https://reveng.sourceforge.io/crc-catalogue/all.htm
 
-If you want to keep this list strictly aligned to your personal research history, replace or remove entries to match the exact sources you used.
+
