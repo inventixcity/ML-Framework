@@ -1,0 +1,12 @@
+# Ignore everything by default
+*
+
+# Keep gitignore and README tracked
+!.gitignore
+!README.md
+
+# Track only source interfaces and implementation
+!include/
+!include/**
+!src/
+!src/**
