@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.cc }} / ${{ matrix.simd }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        simd: [auto, scalar]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test and build examples
+        run: make CC=${{ matrix.cc }} SIMD=${{ matrix.simd }} test examples
+      - name: Export two moons
+        run: ./build/moons --seed 20261130 --checkpoints 8 --out out
+      - name: Same seed, same bytes
+        run: |
+          ./build/moons --seed 20261130 --checkpoints 8 --out again > /dev/null
+          for f in out/*.bin; do cmp "$f" "again/$(basename "$f")"; done
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      SAN: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+      ASAN_OPTIONS: detect_leaks=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: ASan and UBSan
+        run: make CC=clang CFLAGS="-O1 -g -Wall -Wextra $SAN" LDFLAGS="$SAN" test examples
+      - name: Export under sanitizers
+        run: ./build/moons --out out
