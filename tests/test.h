@@ -12,6 +12,8 @@
 
 int test_gradients(void);
 int test_io(void);
+int test_quantization(void);
+int test_int8_linear(void);
 int test_arena(void);
 int test_tensor(void);
 

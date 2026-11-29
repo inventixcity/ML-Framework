@@ -4,6 +4,8 @@ int main(void) {
     const struct { const char* name; int (*run)(void); } tests[] = {
         {"operator gradients", test_gradients},
         {"weight I/O", test_io},
+        {"INT8 round-trip", test_quantization},
+        {"INT8 linear", test_int8_linear},
         {"arena", test_arena},
         {"tensor", test_tensor},
     };
