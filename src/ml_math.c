@@ -12,10 +12,14 @@
 #define ML_X86_FAMILY 0
 #endif
 
-#if ML_X86_FAMILY && defined(__GNUC__)
+#if ML_X86_FAMILY && defined(__GNUC__) && !defined(ML_DISABLE_SIMD)
 #define ML_GNU_X86 1
 #else
 #define ML_GNU_X86 0
+#endif
+
+#if defined(ML_REQUIRE_X86_DISPATCH) && !ML_GNU_X86
+#error SIMD=avx2 requires an x86 GCC or Clang target
 #endif
 
 #if ML_GNU_X86
@@ -29,7 +33,7 @@
 #define ML_HAS_OPENMP 0
 #endif
 
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if !defined(ML_DISABLE_SIMD) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #define ML_ARM_NEON 1
 #include <arm_neon.h>
 #else
@@ -50,7 +54,9 @@ static MlGemmConfig g_gemm_cfg = {
 };
 static int g_gemm_cfg_initialized = 0;
 
+#if ML_GNU_X86
 static int ml_runtime_has_avx2_fma(void);
+#endif
 
 static int ml_get_env_int(const char* name, int default_value) {
     const char* v = getenv(name);
@@ -594,12 +600,6 @@ Tensor* tensor_matmul_blocked(MemoryArena* arena, const Tensor* a, const Tensor*
     return out;
 }
 
-static int ml_force_scalar_backend(void) {
-    const char* v = getenv("ML_MATMUL_BACKEND");
-    if (!v) return 0;
-    return (strcmp(v, "scalar") == 0);
-}
-
 static int ml_force_backend(const char* name) {
     const char* v = getenv("ML_MATMUL_BACKEND");
     if (!v || !name) return 0;
@@ -670,22 +670,18 @@ Tensor* tensor_matmul(MemoryArena* arena, const Tensor* a, const Tensor* b) {
     if (!matmul_validate(a, b, &M, &K, &N)) return NULL;
 
     // Use cache-tiled scalar GEMM for medium and large matrix sizes.
-    if ((M >= 32 && N >= 32 && K >= 32) && !ml_force_scalar_backend()) {
+    if ((M >= 32 && N >= 32 && K >= 32) && !ml_force_backend("scalar")) {
         Tensor* out = tensor_matmul_blocked(arena, a, b);
         if (out) return out;
     }
     return tensor_matmul_scalar(arena, a, b);
 }
 
-static int ml_runtime_has_avx2_fma(void) {
 #if ML_GNU_X86
+static int ml_runtime_has_avx2_fma(void) {
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-#else
-    return 0;
-#endif
 }
 
-#if ML_GNU_X86
 __attribute__((target("avx2,fma")))
 static Tensor* tensor_matmul_avx2_fma(MemoryArena* arena, const Tensor* a, const Tensor* b) {
     int M = 0, K = 0, N = 0;
@@ -810,7 +806,7 @@ static Tensor* tensor_matmul_cblas(MemoryArena* arena, const Tensor* a, const Te
 #endif
 
 Tensor* tensor_matmul_simd(MemoryArena* arena, const Tensor* a, const Tensor* b) {
-    if (ml_force_scalar_backend()) {
+    if (ml_force_backend("scalar")) {
         g_last_backend = ML_MATMUL_BACKEND_SCALAR;
         return tensor_matmul_scalar(arena, a, b);
     }
@@ -855,6 +851,26 @@ static int clamp_i32(int v, int lo, int hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+static void qparams_from_range(float lo, float hi, int symmetric, float* scale, int8_t* zp) {
+    if (symmetric) {
+        float peak = fmaxf(fabsf(lo), fabsf(hi));
+        *scale = peak == 0.0f ? 1.0f : fmaxf(peak / 127.0f, FLT_TRUE_MIN);
+        *zp = 0;
+    } else {
+        lo = fminf(lo, 0.0f);
+        hi = fmaxf(hi, 0.0f);
+        double range = (double)hi - lo;
+        *scale = range == 0.0 ? 1.0f : fmaxf((float)(range / 255.0), FLT_TRUE_MIN);
+        *zp = (int8_t)clamp_i32((int)lrint(-(double)lo / *scale) - 128, -128, 127);
+    }
+}
+
+static int8_t quantize_value(double scaled, int8_t zero_point) {
+    if (scaled >= 127 - zero_point) return 127;
+    if (scaled <= -128 - zero_point) return -128;
+    return (int8_t)(lrint(scaled) + zero_point);
+}
+
 int tensor_calc_qparams_i8(const Tensor* t, QuantParamsI8* qparams, int symmetric) {
     if (!t || !qparams || !t->data || t->size <= 0) return 0;
 
@@ -867,17 +883,7 @@ int tensor_calc_qparams_i8(const Tensor* t, QuantParamsI8* qparams, int symmetri
         if (v > max_v) max_v = v;
     }
 
-    if (symmetric) {
-        float absmax = fmaxf(fabsf(min_v), fabsf(max_v));
-        qparams->scale = (absmax > 0.0f) ? (absmax / 127.0f) : 1.0f;
-        qparams->zero_point = 0;
-        return 1;
-    }
-
-    float range = max_v - min_v;
-    qparams->scale = (range > 0.0f) ? (range / 255.0f) : 1.0f;
-    int zp = (int)lrintf(-min_v / qparams->scale) - 128;
-    qparams->zero_point = (int8_t)clamp_i32(zp, -128, 127);
+    qparams_from_range(min_v, max_v, symmetric, &qparams->scale, &qparams->zero_point);
     return 1;
 }
 
@@ -885,12 +891,11 @@ int tensor_quantize_i8(const Tensor* src, int8_t* dst, int dst_len, QuantParamsI
     if (!src || !dst || !src->data || src->size <= 0 || dst_len < src->size) return 0;
     if (!(qparams.scale > 0.0f) || !isfinite(qparams.scale)) return 0;
 
-    const float inv = 1.0f / qparams.scale;
+    const double inv = 1.0 / qparams.scale;
     for (int i = 0; i < src->size; i++) {
         float v = src->data[i];
         if (!isfinite(v)) return 0;
-        int q = (int)lrintf(v * inv) + (int)qparams.zero_point;
-        dst[i] = (int8_t)clamp_i32(q, -128, 127);
+        dst[i] = quantize_value(v * inv, qparams.zero_point);
     }
     return 1;
 }
@@ -973,16 +978,7 @@ int tensor_calc_qparams_i8_per_channel(const Tensor* t, int axis, QuantParamsI8P
                 if (v < min_v) min_v = v;
                 if (v > max_v) max_v = v;
             }
-            if (symmetric) {
-                float absmax = fmaxf(fabsf(min_v), fabsf(max_v));
-                qparams[c].scale = (absmax > 0.0f) ? (absmax / 127.0f) : 1.0f;
-                qparams[c].zero_point = 0;
-            } else {
-                float range = max_v - min_v;
-                qparams[c].scale = (range > 0.0f) ? (range / 255.0f) : 1.0f;
-                int zp = (int)lrintf(-min_v / qparams[c].scale) - 128;
-                qparams[c].zero_point = (int8_t)clamp_i32(zp, -128, 127);
-            }
+            qparams_from_range(min_v, max_v, symmetric, &qparams[c].scale, &qparams[c].zero_point);
         }
         return 1;
     }
@@ -998,16 +994,7 @@ int tensor_calc_qparams_i8_per_channel(const Tensor* t, int axis, QuantParamsI8P
             if (v < min_v) min_v = v;
             if (v > max_v) max_v = v;
         }
-        if (symmetric) {
-            float absmax = fmaxf(fabsf(min_v), fabsf(max_v));
-            qparams[r].scale = (absmax > 0.0f) ? (absmax / 127.0f) : 1.0f;
-            qparams[r].zero_point = 0;
-        } else {
-            float range = max_v - min_v;
-            qparams[r].scale = (range > 0.0f) ? (range / 255.0f) : 1.0f;
-            int zp = (int)lrintf(-min_v / qparams[r].scale) - 128;
-            qparams[r].zero_point = (int8_t)clamp_i32(zp, -128, 127);
-        }
+        qparams_from_range(min_v, max_v, symmetric, &qparams[r].scale, &qparams[r].zero_point);
     }
     return 1;
 }
@@ -1032,9 +1019,7 @@ int tensor_quantize_i8_per_channel(const Tensor* src, int axis, const QuantParam
             float v = src->data[r * src->strides[0] + c * src->strides[1]];
             if (!isfinite(v)) return 0;
 
-            float inv = 1.0f / qparams[ch].scale;
-            int q = (int)lrintf(v * inv) + (int)qparams[ch].zero_point;
-            dst[r * cols + c] = (int8_t)clamp_i32(q, -128, 127);
+            dst[r * cols + c] = quantize_value((double)v / qparams[ch].scale, qparams[ch].zero_point);
         }
     }
 
@@ -1084,18 +1069,8 @@ int tensor_calibrate_activation_qparams_i8(
     size_t pidx = (size_t)floor((double)(total_vals - 1) * (double)percentile);
     if (pidx >= total_vals) pidx = total_vals - 1;
 
-    if (symmetric) {
-        float absmax = vals[pidx];
-        out_qparams->scale = (absmax > 0.0f) ? (absmax / 127.0f) : 1.0f;
-        out_qparams->zero_point = 0;
-    } else {
-        float min_v = vals[0];
-        float max_v = vals[pidx];
-        float range = max_v - min_v;
-        out_qparams->scale = (range > 0.0f) ? (range / 255.0f) : 1.0f;
-        int zp = (int)lrintf(-min_v / out_qparams->scale) - 128;
-        out_qparams->zero_point = (int8_t)clamp_i32(zp, -128, 127);
-    }
+    qparams_from_range(symmetric ? -vals[pidx] : vals[0], vals[pidx], symmetric,
+                       &out_qparams->scale, &out_qparams->zero_point);
 
     free(vals);
     return 1;
@@ -1139,18 +1114,9 @@ int tensor_calibrate_activation_qparams_i8_grouped(
             }
         }
 
-        if (symmetric) {
-            float absmax = fmaxf(fabsf(min_v), fabsf(max_v));
-            float clipped = absmax * percentile;
-            out_qparams[g].scale = (clipped > 0.0f) ? (clipped / 127.0f) : 1.0f;
-            out_qparams[g].zero_point = 0;
-        } else {
-            float clipped_max = max_v * percentile;
-            float range = clipped_max - min_v;
-            out_qparams[g].scale = (range > 0.0f) ? (range / 255.0f) : 1.0f;
-            int zp = (int)lrintf(-min_v / out_qparams[g].scale) - 128;
-            out_qparams[g].zero_point = (int8_t)clamp_i32(zp, -128, 127);
-        }
+        float peak = fmaxf(fabsf(min_v), fabsf(max_v)) * percentile;
+        qparams_from_range(symmetric ? -peak : min_v, symmetric ? peak : max_v * percentile,
+                           symmetric, &out_qparams[g].scale, &out_qparams[g].zero_point);
     }
 
     return 1;

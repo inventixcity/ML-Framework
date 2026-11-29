@@ -1,330 +1,92 @@
 # ML Frame
 
-A low-level **C11 machine learning framework** built around a **deterministic Memory Arena**, explicit **Tensor primitives**, a compact **Autograd engine**, optimized **GEMM backends**, and an end-to-end **quantization stack** for edge-oriented workloads.
+A C11 library for dense tensor operations, reverse-mode autograd and quantized inference.
+Public interfaces live in `include/`, implementations in `src/` and the dependency-free C test runner in `tests/`.
 
-This repository focuses on correctness, reproducibility, and performance in a compact systems-style implementation.
+## Build
 
-## Technical Highlights
+Use GNU make, GCC or Clang, and a POSIX shell with standard utilities (Git Bash on MinGW).
+Run `make` to build `build/libmlframe.a`. Applications include headers from `include/`
+and link the archive followed by `-lm`. Use `make test` to build and run the suite.
+`make clean` removes generated binaries and objects. Clean before changing compilers or build flags.
 
-- **Arena-based memory management** with **checkpoint/restore** semantics.
-- **Dense Tensor core** with shape/stride metadata and guarded allocation paths.
-- **Reverse-topological Autograd traversal** via parent links and operator callbacks.
-- **Runtime-dispatched matrix multiplication** with **SCALAR**, **AVX2/FMA**, **NEON**, and optional **CBLAS** paths.
-- **Blocked/Packed GEMM** with tunable tile configuration and optional **OpenMP** parallel execution.
-- **INT8 quantization** features:
-  - Per-tensor quantization
-  - Per-channel quantization
-  - Grouped activation calibration
-  - Fully integer **INT8 x INT8 -> INT32 -> INT8 requantization**
-- **FP16 conversion utilities** for compact representation.
-- **Versioned checksummed binary I/O** with strict metadata and integrity validation.
-- Broad **validation**, **stability**, **fuzz/property**, and **benchmark** tests.
-
-## Repository Layout
-
-```text
-include/
-  ml_core.h        # Arena and Tensor definitions
-  ml_autograd.h    # Backward pass API
-  ml_math.h        # GEMM, backend dispatch, quantization, FP16 utilities
-  ml_ops.h         # Differentiable ops (add/mul/matmul)
-  ml_nn.h          # Activations and losses
-  ml_layer.h       # Linear and quantized linear layers
-  ml_optim.h       # SGD and gradient reset
-  ml_io.h          # Weight serialization/deserialization
-
-src/
-  ml_core.c
-  ml_autograd.c
-  ml_math.c
-  ml_ops.c
-  ml_nn.c
-  ml_layer.c
-  ml_optim.c
-  ml_io.c
-
-test/
-  test_step1.c
-  test_step2.c
-  test_step3_4.c
-  test_step5_to_7.c
-  test_step8_to_10.c
-  test_validation_hardening.c
-  test_io_hardening.c
-  test_nn_stability.c
-  test_quantization_backend.c
-  test_int8_linear_inference.c
-  test_fuzz_quant_io.c
-  test_benchmark_limits.c
+```sh
+make CC=gcc
+make test CC=gcc
+make clean
+make test CC=clang
 ```
 
-## Core Architecture
+The default build includes runtime-dispatched AVX2/FMA on x86 and NEON on targets that expose it.
+`SIMD=scalar` omits these kernels. `SIMD=avx2` requests the x86 build and retains the runtime CPU check.
+Set `ML_MATMUL_BACKEND=scalar` to select scalar inference in a SIMD build.
 
-### 1. Memory Model
+## XOR
 
-The runtime is built on a **single-owner Memory Arena**:
+`make examples` builds the training demos under `build/`. Run `build/xor` for a
+2-by-8-by-1 network with ReLU, sigmoid and full-batch SGD. It prints the initial MSE
+and the loss every 300 updates. `make test` also checks convergence at step 1500.
 
-- `arena_init` initializes a fixed backing buffer.
-- `arena_alloc` performs aligned bump allocation.
-- `arena_checkpoint` and `arena_restore` allow scoped temporary allocations.
-- `arena_reset` resets all transient state in O(1).
+## Two-moons profile export
 
-This model avoids frequent heap operations and enables deterministic allocation behavior.
-
-### 2. Tensor Model
-
-A `Tensor` stores:
-
-- `float* data`
-- `float* grad`
-- `shape[]`, `strides[]`, `ndim`, `size`
-- Autograd fields (`requires_grad`, `parents`, `backward`, `visited`)
-
-Tensor creation validates dimensionality and guards overflow-sensitive size computations.
-
-### 3. Autograd Model
-
-`tensor_backward` executes reverse traversal over a topologically sorted node list and invokes registered backward callbacks.
-
-Implemented operator-level gradient propagation includes:
-
-- `op_add` with broadcast-aware gradient accumulation
-- `op_mul`
-- `op_matmul`
-- `op_relu`
-- `op_sigmoid`
-- `op_softmax`
-- `loss_mse`
-- `loss_crossentropy`
-
-### 4. Compute Backends
-
-`tensor_matmul_simd` selects backend implementations at runtime.
-
-Supported backend identifiers:
-
-- `ML_MATMUL_BACKEND_SCALAR`
-- `ML_MATMUL_BACKEND_AVX2_FMA`
-- `ML_MATMUL_BACKEND_NEON`
-- `ML_MATMUL_BACKEND_CBLAS` (when enabled)
-
-Additional compute features:
-
-- **Cache-blocked GEMM** (`tensor_matmul_blocked`)
-- **Packed panel strategy**
-- **Microkernel dispatch** (including 8x8 paths)
-- **Configurable tiling** through `MlGemmConfig`
-- `ml_gemm_autotune` and thread controls
-
-### 5. Quantization and Reduced Precision
-
-The project provides a full quantization surface:
-
-- Per-tensor INT8 parameter generation (`tensor_calc_qparams_i8`)
-- Per-channel INT8 parameter generation (`tensor_calc_qparams_i8_per_channel`)
-- Activation calibration (global and grouped percentile)
-- De/quantization APIs for INT8 tensors
-- Integer kernel path:
-  - `tensor_matmul_i8i8_i8pc`
-- FP16 conversion and tensor helpers:
-  - `ml_float_to_fp16`
-  - `ml_fp16_to_float`
-  - `tensor_quantize_fp16`
-  - `tensor_dequantize_fp16`
-
-`QuantizedLinearLayer` provides native INT8 linear inference.
-
-### 6. Serialization and Integrity
-
-`io_save_weights` and `io_load_weights` implement a **versioned binary format** with:
-
-- Fixed header metadata
-- Tensor descriptor validation
-- Header checksum validation
-- Data checksum validation
-- Corruption rejection and strict mismatch handling
-
-## Build and Toolchain
-
-## Prerequisites
-
-- **C11-compatible compiler** (GCC or Clang)
-- **Math library** (`-lm`)
-- Optional:
-  - **OpenMP** (`-fopenmp`)
-  - **CBLAS** (`-DML_USE_CBLAS` + BLAS link flags)
-
-## Example Build Commands
-
-Compile one test target:
-
-```bash
-gcc -O3 -std=c11 -Wall -Wextra -Iinclude src/*.c test/test_step2.c -lm -o test_step2
+```sh
+make examples
+./build/moons --seed 20261130 --epochs 1500 --checkpoints 8 --out out/
 ```
 
-Compile with OpenMP (optional):
+These are the defaults. The seed is an unsigned 32-bit integer. Choose at least
+two checkpoints and at most one more than the number of epochs. The producer
+creates the output directory under an existing parent. Use a dedicated directory.
+On a shorter rerun it removes trailing frames. It publishes `metrics.json` last.
+An interrupted process can leave a `.moons-writing` directory. Remove that
+directory after the process has exited to retry the export.
 
-```bash
-gcc -O3 -std=c11 -Wall -Wextra -fopenmp -Iinclude src/*.c test/test_benchmark_limits.c -lm -o test_benchmark_limits
-```
+A seeded 32-bit generator supplies the angle jitter, coordinate noise and initial
+weights. Each split samples both arcs, with 48 training points and 16 held out.
+A 2-by-16-by-16-by-1 classifier trains on the 48 points with full-batch SGD, MSE,
+ReLU hidden layers and a sigmoid output. Checkpoint `i` records the weights after
+`floor(i * epochs / (checkpoints - 1))` updates, including initialization and the
+final FP32 weights.
 
-Compile with CBLAS (optional, platform-specific link flags may differ):
+Each linear layer uses the library's per-output-channel symmetric INT8 weight
+quantization. Calibration uses the final FP32 input and preactivation ranges on
+the training points. Inference uses quantized inputs, INT32 biases, integer dot
+products and requantization at each layer. Hidden ReLUs clamp at the output zero
+point. The final logit is dequantized for the sigmoid. The class threshold is
+`p >= 0.5` for both paths.
 
-```bash
-gcc -O3 -std=c11 -Wall -Wextra -DML_USE_CBLAS -Iinclude src/*.c test/test_quantization_backend.c -lblas -lm -o test_quantization_backend
-```
+| File | Bytes | Contents |
+| --- | ---: | --- |
+| `frame_00.bin` through the last numbered checkpoint | 4352 each | FP32 probability grid followed by the point table |
+| `frame_int8.bin` | 4352 | Final INT8 grid and point table |
+| `flips.bin` | 4096 | Row-major mask, 1 where the final FP32 and INT8 classes differ, 0 elsewhere |
+| `metrics.json` | variable | Run configuration, timing, measured accuracy, flip counts, weight storage and `loss`: the training-set MSE at each numbered frame |
 
-## Running Tests
+Frame fields use single bytes. Offsets 0 through 4095 are the 64-by-64 grid,
+left to right and top to bottom, with one byte per cell centre, `round(255 * p)`.
+The field spans the point bounds with a three-cell margin on each axis. The
+remaining 256 bytes are 64 records of `x, y, label, flags`. Coordinates are cell
+indices, and predictions for flags are evaluated at the original sample positions.
+The low flag bits are 0 = used, 1 = held out, 2 = class flip in the INT8 frame,
+and 3 = misclassified by this frame. All 64 slots are used. Empty slots in the
+format are four zero bytes. The VM can load a frame at 0x6000, placing the point
+table at 0x7000.
 
-Representative execution flow:
+The JSON records `seed`, `epochs`, `checkpoints`, `params`, `train_ms`,
+`fp32_test_acc`, `int8_test_acc`, `grid_flips`, `point_flips`,
+`weights_bytes_fp32`, `weights_bytes_int8`, `compiler` and `backend`.
+Accuracies are fractions of the 16 held-out points. Point flips cover all 64
+points. Parameter count includes biases. FP32 storage counts weights and biases.
+INT8 storage counts weight bytes, INT32 biases and one FP32 scale and INT8 zero
+point per output channel. Both counts exclude activation metadata, structures,
+padding and scratch space. Identical inputs on the same build and backend
+reproduce the frames, mask and predictions. `train_ms` measures elapsed training
+time, excluding evaluation and file I/O, and varies between runs.
 
-```bash
-./test_step1
-./test_step2
-./test_step3_4
-./test_step5_7
-./test_step8_10
-./test_validation_hardening
-./test_io_hardening
-./test_nn_stability
-./test_quantization_backend
-./test_int8_linear_inference
-./test_fuzz_quant_io
-```
+## Runtime
 
-On Windows, generated executables typically use `.exe` suffix.
-
-## Benchmarking and Runtime Tuning
-
-Benchmark executable:
-
-```bash
-./test_benchmark_limits
-```
-
-Key runtime variables:
-
-- `ML_MATMUL_BACKEND=scalar|avx2|avx2_fma|neon|cblas`
-- `ML_GEMM_AUTOTUNE=1`
-- `ML_GEMM_BM`
-- `ML_GEMM_BN`
-- `ML_GEMM_BK`
-- `ML_GEMM_APACK_THRESHOLD`
-- `ML_GEMM_NUM_THREADS`
-
-Backend introspection APIs:
-
-- `ml_matmul_last_backend()`
-- `ml_matmul_backend_name()`
-
-## Test Coverage Summary
-
-- **Step tests** validate baseline arena, tensor, math, and training flow.
-- **Validation hardening tests** verify invalid input rejection and non-finite update guards.
-- **I/O hardening tests** verify corruption detection and shape consistency checks.
-- **NN stability tests** stress **Softmax** and **Cross-Entropy** numerical behavior.
-- **Quantization/backend tests** verify parity and error thresholds across quantized paths.
-- **Fuzz/property tests** exercise randomized quantization and serialization invariants.
-- **Benchmark tests** provide throughput/latency observations and CSV-style metrics flow.
-
-## API Surface (High-Level)
-
-### Core
-
-- `tensor_create`
-- `tensor_set_requires_grad`
-- `tensor_backward`
-- `optim_sgd_step`
-- `optim_zero_grad`
-
-### Math/Ops
-
-- `tensor_add`
-- `tensor_matmul`
-- `tensor_matmul_blocked`
-- `tensor_matmul_simd`
-- `op_add`
-- `op_mul`
-- `op_matmul`
-
-### NN
-
-- `op_relu`
-- `op_sigmoid`
-- `op_softmax`
-- `loss_mse`
-- `loss_crossentropy`
-
-### Layer
-
-- `layer_linear_create`
-- `layer_linear_forward`
-- `layer_linear_quantize`
-- `layer_linear_forward_int8`
-
-### Quantization
-
-- `tensor_calc_qparams_i8`
-- `tensor_quantize_i8`
-- `tensor_dequantize_i8`
-- `tensor_calc_qparams_i8_per_channel`
-- `tensor_quantize_i8_per_channel`
-- `tensor_calibrate_activation_qparams_i8`
-- `tensor_calibrate_activation_qparams_i8_grouped`
-- `tensor_matmul_int8`
-- `tensor_matmul_int8_per_channel`
-- `tensor_matmul_i8i8_i8pc`
-- `tensor_quantize_fp16`
-- `tensor_dequantize_fp16`
-
-### I/O
-
-- `io_save_weights`
-- `io_load_weights`
-
-## Current Scope and Limitations
-
-This repository currently targets **dense tensor operations** and related training/inference primitives.
-
-Not in scope (at present):
-
-- Convolution and pooling operator families
-- Graph compilation/fusion passes
-- Distributed training
-- Multi-format model import/export ecosystem
-- Full package/distribution pipeline
-
-## Engineering Notes
-
-- The project is intentionally designed for explicit control over **memory**, **numerics**, and **compute paths**.
-- Safety checks are integrated into allocation, validation, serialization, and optimizer flows.
-- The implementation favors predictable behavior and direct inspectability over abstraction-heavy runtime layers.
-
-## Contributing
-
-Recommended contribution areas:
-
-- Additional operator coverage
-- Extended backend kernels
-- Cross-platform CI and benchmark automation
-- Expanded calibration algorithms
-- Documentation and usage examples
-
-
-
-## Documentation References
-
-The following references were used to guide implementation details and technical decisions:
-
-- C language standard library references: https://en.cppreference.com/w/c
-- GCC compiler options and target tuning: https://gcc.gnu.org/onlinedocs/
-- Clang compiler documentation: https://clang.llvm.org/docs/
-- Intel x86 Intrinsics Guide (AVX2/FMA): https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html
-- Arm NEON intrinsics reference: https://developer.arm.com/architectures/instruction-sets/intrinsics/
-- OpenMP specification: https://www.openmp.org/specifications/
-- CBLAS reference (Netlib BLAS): https://www.netlib.org/blas/
-- Valgrind user manual (Memcheck): https://valgrind.org/docs/manual/manual.html
-- IEEE 754 floating-point standard overview: https://ieeexplore.ieee.org/document/8766229
-- CRC background and polynomial references: https://reveng.sourceforge.io/crc-catalogue/all.htm
-
-
+- `ml_core.h` defines a single-owner bump arena and dense row-major tensors with up to four dimensions. Allocations are 32-byte aligned. A checkpoint marks the offset to restore after a training step.
+- `ml_autograd.h`, `ml_ops.h` and `ml_nn.h` expose reverse-topological backpropagation, broadcast addition, elementwise multiplication, matrix multiplication, activations and scalar losses.
+- `ml_math.h` exposes scalar and runtime-dispatched GEMM, blocked/packed GEMM, INT8 quantization and FP16 conversion. Set `OPENMP=1` at build time for OpenMP in the blocked kernel.
+- `ml_layer.h` implements FP32 affine layers and INT8 inference with per-channel or per-tensor weights. `ml_optim.h` provides SGD and gradient reset.
+- `ml_io.h` saves and loads versioned weight files with shape validation and separate header and payload CRC32 checksums.

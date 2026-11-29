@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define MLIO_MAGIC_0 'M'
 #define MLIO_MAGIC_1 'L'
@@ -218,8 +219,7 @@ int io_save_weights(const char* filepath, Tensor** params, int num_params) {
         }
     }
 
-    fclose(fp);
-    return 0;
+    return fclose(fp) == 0 ? 0 : -1;
 }
 
 int io_load_weights(const char* filepath, Tensor** params, int num_params) {
@@ -344,29 +344,20 @@ int io_load_weights(const char* filepath, Tensor** params, int num_params) {
         return -1;
     }
 
+    // Validate the complete payload before replacing any live parameter.
+    uint8_t* payload = malloc(data_size ? data_size : 1);
     uint32_t data_crc = 0;
-    for (int i = 0; i < num_params; i++) {
-        Tensor* t = params[i];
-        uint64_t tensor_bytes = 0;
-        if (!mlio_u64_mul((uint64_t)t->size, (uint64_t)sizeof(float), &tensor_bytes)) {
-            fclose(fp);
-            return -1;
+    int valid = payload && mlio_read_bytes(fp, payload, data_size, &data_crc)
+        && data_crc == file_data_crc && fgetc(fp) == EOF && !ferror(fp);
+    if (fclose(fp) != 0) valid = 0;
+    if (valid) {
+        size_t offset = 0;
+        for (int i = 0; i < num_params; i++) {
+            size_t bytes = (size_t)params[i]->size * sizeof(float);
+            memcpy(params[i]->data, payload + offset, bytes);
+            offset += bytes;
         }
-
-        if (fread(t->data, 1, (size_t)tensor_bytes, fp) != (size_t)tensor_bytes) {
-            fclose(fp);
-            return -1;
-        }
-
-        data_crc = mlio_crc32_update(data_crc, t->data, (size_t)tensor_bytes);
     }
-
-    int trailing = fgetc(fp);
-    if (data_crc != file_data_crc || trailing != EOF) {
-        fclose(fp);
-        return -1;
-    }
-
-    fclose(fp);
-    return 0;
+    free(payload);
+    return valid ? 0 : -1;
 }

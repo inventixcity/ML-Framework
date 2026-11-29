@@ -6,8 +6,18 @@ static int clamp_i32_layer(int v, int lo, int hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+static float default_uniform(void* state) {
+    (void)state;
+    return (float)rand() / (float)RAND_MAX;
+}
+
 LinearLayer* layer_linear_create(MemoryArena* arena, int in_features, int out_features) {
-    if (!arena || in_features <= 0 || out_features <= 0) return NULL;
+    return layer_linear_create_with_rng(arena, in_features, out_features, default_uniform, NULL);
+}
+
+LinearLayer* layer_linear_create_with_rng(MemoryArena* arena, int in_features, int out_features,
+                                          float (*uniform)(void*), void* state) {
+    if (!arena || !uniform || in_features <= 0 || out_features <= 0) return NULL;
 
     LinearLayer* layer = (LinearLayer*)arena_alloc(arena, sizeof(LinearLayer));
     if (!layer) return NULL;
@@ -21,7 +31,7 @@ LinearLayer* layer_linear_create(MemoryArena* arena, int in_features, int out_fe
     // Kaiming uniform initialization roughly
     float limit = sqrtf(6.0f / in_features);
     for (int i = 0; i < layer->weights->size; i++) {
-        float r = ((float)rand() / (float)RAND_MAX) * 2.0f - 1.0f;
+        float r = uniform(state) * 2.0f - 1.0f;
         layer->weights->data[i] = r * limit;
     }
     
@@ -45,10 +55,6 @@ Tensor* layer_linear_forward(MemoryArena* arena, LinearLayer* layer, Tensor* x) 
 
     Tensor* xw = op_matmul(arena, x, layer->weights);
     if (!xw) return NULL;
-    // Note: To truly support broadcast in backward, we'd need broadcast-aware Add backward.
-    // For now, we use our naive broadcast, assuming simple gradients.
-    // In our op_add naive backward, adding a 1xN to MxN gradients won't sum across batch correctly unless handled.
-    // Let's rely on simple operations for this demo.
     Tensor* out = op_add(arena, xw, layer->bias);
     return out;
 }
