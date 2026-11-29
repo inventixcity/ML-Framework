@@ -61,11 +61,11 @@ static void mse_backward(Tensor* self) {
     Tensor* targets = self->parents[1];
     if (!self->grad) return;
     
-    if (preds && preds->requires_grad && preds->grad) {
-        float factor = 2.0f / preds->size;
-        for (int i = 0; i < preds->size; i++) {
-            preds->grad[i] += self->grad[0] * factor * (preds->data[i] - targets->data[i]);
-        }
+    float factor = self->grad[0] * (2.0f / preds->size);
+    for (int i = 0; i < preds->size; i++) {
+        float delta = factor * (preds->data[i] - targets->data[i]);
+        if (preds->requires_grad) preds->grad[i] += delta;
+        if (targets->requires_grad) targets->grad[i] -= delta;
     }
 }
 
@@ -87,7 +87,7 @@ Tensor* loss_mse(MemoryArena* arena, Tensor* preds, Tensor* targets) {
     }
     out->data[0] = sum_sq / preds->size;
     
-    if (preds->requires_grad) {
+    if (preds->requires_grad || targets->requires_grad) {
         tensor_set_requires_grad(arena, out);
         out->parents[0] = preds;
         out->parents[1] = targets;
@@ -192,7 +192,6 @@ static void crossentropy_backward(Tensor* self) {
     Tensor* logits = self->parents[0];
     Tensor* targets = self->parents[1];
     if (!logits || !targets || !self->grad) return;
-    if (!logits->requires_grad || !logits->grad) return;
 
     if (logits->ndim != 2 || targets->ndim != 2) return;
     int rows = logits->shape[0];
@@ -212,12 +211,17 @@ static void crossentropy_backward(Tensor* self) {
             sum_exp += expf(logits->data[r * cols + c] - maxv);
         }
         if (sum_exp <= 0.0f) continue;
-        float inv = 1.0f / sum_exp;
-
+        float mass = 0.0f;
+        for (int c = 0; c < cols; c++) mass += targets->data[r * cols + c];
+        float log_sum = logf(sum_exp);
         for (int c = 0; c < cols; c++) {
-            float prob = expf(logits->data[r * cols + c] - maxv) * inv;
-            float target = targets->data[r * cols + c];
-            logits->grad[r * cols + c] += scale * (prob - target);
+            int i = r * cols + c;
+            float shifted = logits->data[i] - maxv;
+            if (logits->requires_grad) {
+                float prob = expf(shifted) / sum_exp;
+                logits->grad[i] += scale * (mass * prob - targets->data[i]);
+            }
+            if (targets->requires_grad) targets->grad[i] += scale * (log_sum - shifted);
         }
     }
 }
@@ -248,13 +252,13 @@ Tensor* loss_crossentropy(MemoryArena* arena, Tensor* preds, Tensor* targets) {
             sum_exp += expf(preds->data[r * cols + c] - maxv);
         }
         if (sum_exp <= 0.0f) return NULL;
-        float lse = maxv + logf(sum_exp);
+        float log_sum = logf(sum_exp);
 
         float sample_loss = 0.0f;
         for (int c = 0; c < cols; c++) {
             float t = targets->data[r * cols + c];
             if (t != 0.0f) {
-                sample_loss += -t * (preds->data[r * cols + c] - lse);
+                sample_loss += t * (log_sum - (preds->data[r * cols + c] - maxv));
             }
         }
         loss_sum += sample_loss;
@@ -262,7 +266,7 @@ Tensor* loss_crossentropy(MemoryArena* arena, Tensor* preds, Tensor* targets) {
 
     out->data[0] = loss_sum / (float)rows;
 
-    if (preds->requires_grad) {
+    if (preds->requires_grad || targets->requires_grad) {
         tensor_set_requires_grad(arena, out);
         out->parents[0] = preds;
         out->parents[1] = targets;
