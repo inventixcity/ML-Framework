@@ -53,6 +53,9 @@ test: build/tests$(EXE) build/xor$(EXE)
 
 examples: $(EXAMPLES)
 
+build/moons$(EXE): examples/moons.c $(wildcard examples/moons/*.c examples/moons/*.h examples/*.h include/*.h) $(LIB)
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 examples/moons.c $(wildcard examples/moons/*.c) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+
 build/%$(EXE): examples/%.c $(wildcard examples/*.h include/*.h) $(LIB)
 	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $< $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
