@@ -3,6 +3,7 @@
 int main(void) {
     const struct { const char* name; int (*run)(void); } tests[] = {
         {"operator gradients", test_gradients},
+        {"weight I/O", test_io},
         {"arena", test_arena},
         {"tensor", test_tensor},
     };

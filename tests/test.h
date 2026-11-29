@@ -11,6 +11,7 @@
 } while (0)
 
 int test_gradients(void);
+int test_io(void);
 int test_arena(void);
 int test_tensor(void);
 
