@@ -21,6 +21,12 @@ The default build includes runtime-dispatched AVX2/FMA on x86 and NEON on target
 `SIMD=scalar` omits these kernels. `SIMD=avx2` requests the x86 build and retains the runtime CPU check.
 Set `ML_MATMUL_BACKEND=scalar` to select scalar inference in a SIMD build.
 
+## XOR
+
+`make examples` builds the training demos under `build/`. Run `build/xor` for a
+2-by-8-by-1 network with ReLU, sigmoid and full-batch SGD. It prints the initial MSE
+and the loss every 300 updates. `make test` also checks convergence at step 1500.
+
 ## Runtime
 
 - `ml_core.h` defines a single-owner bump arena and dense row-major tensors with up to four dimensions. Allocations are 32-byte aligned. A checkpoint marks the offset to restore after a training step.

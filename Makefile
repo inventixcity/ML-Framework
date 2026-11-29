@@ -46,8 +46,10 @@ $(LIB): $(OBJECTS)
 build/tests$(EXE): $(TESTS) $(wildcard tests/*.h include/*.h) $(LIB)
 	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: build/tests$(EXE)
+test: build/tests$(EXE) build/xor$(EXE)
 	./$<
+	./build/xor$(EXE) > build/xor-loss.txt
+	awk -f tests/xor.awk build/xor-loss.txt
 
 examples: $(EXAMPLES)
 

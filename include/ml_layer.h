@@ -30,6 +30,10 @@ typedef struct {
 // Create and initialize a linear layer (weights random, biases zero)
 LinearLayer* layer_linear_create(MemoryArena* arena, int in_features, int out_features);
 
+// The callback supplies uniform samples in [0, 1] from caller-owned state.
+LinearLayer* layer_linear_create_with_rng(MemoryArena* arena, int in_features, int out_features,
+                                          float (*uniform)(void*), void* state);
+
 // Forward pass: Y = X @ W + b
 Tensor* layer_linear_forward(MemoryArena* arena, LinearLayer* layer, Tensor* x);
 
