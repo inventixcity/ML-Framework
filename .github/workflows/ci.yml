@@ -18,7 +18,7 @@ jobs:
         cc: [gcc, clang]
         simd: [auto, scalar]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build, test and build examples
         run: make CC=${{ matrix.cc }} SIMD=${{ matrix.simd }} test examples
       - name: Export two moons
@@ -34,7 +34,7 @@ jobs:
       SAN: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
       ASAN_OPTIONS: detect_leaks=1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: ASan and UBSan
         run: make CC=clang CFLAGS="-O1 -g -Wall -Wextra $SAN" LDFLAGS="$SAN" test examples
       - name: Export under sanitizers
