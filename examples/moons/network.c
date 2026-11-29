@@ -37,6 +37,15 @@ int network_train(MemoryArena* arena, Network* net, Tensor* x, Tensor* y) {
     return 1;
 }
 
+float network_loss(MemoryArena* arena, Network* net, Tensor* x, Tensor* y) {
+    size_t mark = arena_checkpoint(arena);
+    Tensor* pred = network_predict(arena, net, x);
+    Tensor* loss = pred ? loss_mse(arena, pred, y) : NULL;
+    float value = loss ? loss->data[0] : NAN;
+    arena_restore(arena, mark);
+    return value;
+}
+
 int network_quantize(MemoryArena* arena, Network* net, Tensor* training) {
     Tensor* x = training;
     QuantParamsI8 ranges[LAYERS + 1];

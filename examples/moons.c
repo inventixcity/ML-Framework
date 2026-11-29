@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,7 +98,8 @@ static void compare_frames(const uint8_t* fp32, uint8_t* int8, uint8_t* flips, M
     }
 }
 
-static int write_metrics(const Options* opts, const Network* net, const Metrics* m) {
+static int write_metrics(const Options* opts, const Network* net, const Metrics* m,
+                         const float* losses) {
     int weights = 0, channels = 0;
     for (int i = 0; i < LAYERS; i++) {
         weights += net->layers[i]->weights->size;
@@ -119,21 +121,32 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
     const char* compiler = "gcc";
     int major = __GNUC__, minor = __GNUC_MINOR__, patch = __GNUC_PATCHLEVEL__;
 #endif
-    char json[768];
-    int len = snprintf(json, sizeof(json),
+    size_t cap = 768 + (size_t)opts->checkpoints * 16;
+    char* json = malloc(cap);
+    if (!json) return 0;
+    int len = snprintf(json, cap,
         "{\"seed\":%" PRIu32 ",\"epochs\":%d,\"checkpoints\":%d,\"params\":%d,"
         "\"train_ms\":%.3f,\"fp32_test_acc\":%.6f,\"int8_test_acc\":%.6f,"
         "\"grid_flips\":%d,\"point_flips\":%d,\"weights_bytes_fp32\":%zu,"
-        "\"weights_bytes_int8\":%zu,\"compiler\":\"%s %d.%d.%d\",\"backend\":\"%s\"}\n",
+        "\"weights_bytes_int8\":%zu,\"compiler\":\"%s %d.%d.%d\",\"backend\":\"%s\",\"loss\":[",
         opts->seed, opts->epochs, opts->checkpoints, params, m->train_ms,
         (double)m->fp_correct / (POINT_COUNT - TRAIN), (double)m->int8_correct / (POINT_COUNT - TRAIN),
         m->grid_flips, m->point_flips, params * sizeof(float), int8_bytes,
         compiler, major, minor, patch, name);
-    if (len <= 0 || (size_t)len >= sizeof(json)) return 0;
-    if (!write_bytes(".moons-writing/metrics.json", json, (size_t)len)) return 0;
-    if (rename(".moons-writing/metrics.json", "metrics.json") != 0) { perror("metrics.json"); return 0; }
-    fputs(json, stdout);
-    return 1;
+    // One training-set MSE per exported frame, in frame order.
+    for (int i = 0; len > 0 && (size_t)len < cap && i < opts->checkpoints; i++) {
+        len += snprintf(json + len, cap - (size_t)len, "%s%.6f", i ? "," : "", losses[i]);
+    }
+    if (len > 0 && (size_t)len < cap) len += snprintf(json + len, cap - (size_t)len, "]}\n");
+    int ok = len > 0 && (size_t)len < cap &&
+             write_bytes(".moons-writing/metrics.json", json, (size_t)len);
+    if (ok && rename(".moons-writing/metrics.json", "metrics.json") != 0) {
+        perror("metrics.json");
+        ok = 0;
+    }
+    if (ok) fputs(json, stdout);
+    free(json);
+    return ok;
 }
 
 static int produce(const Options* opts) {
@@ -152,6 +165,8 @@ static int produce(const Options* opts) {
     memcpy(y->data, field.labels, (size_t)y->size * sizeof(float));
 
     Metrics m = {0};
+    float* losses = arena_alloc(&arena, (size_t)opts->checkpoints * sizeof(float));
+    if (!losses) return 0;
     uint8_t fp32[FRAME_BYTES], int8[FRAME_BYTES], flips[CELLS];
     int previous = 0;
     char name[48];
@@ -165,6 +180,8 @@ static int produce(const Options* opts) {
         if (start < 0 || end < start) return 0;
         m.train_ms += end - start;
         previous = epoch;
+        losses[i] = network_loss(&arena, &net, x, y);
+        if (!isfinite(losses[i])) return 0;
         if (!field_evaluate(&arena, &field, &net, 0, fp32)) return 0;
         snprintf(name, sizeof(name), "frame_%02d.bin", i);
         if (!write_bytes(name, fp32, sizeof(fp32))) return 0;
@@ -183,7 +200,7 @@ static int produce(const Options* opts) {
             break;
         }
     }
-    return write_metrics(opts, &net, &m);
+    return write_metrics(opts, &net, &m, losses);
 }
 
 int main(int argc, char** argv) {

@@ -13,6 +13,7 @@ typedef struct {
 
 int network_init(MemoryArena* arena, Network* net, uint32_t* rng);
 int network_train(MemoryArena* arena, Network* net, Tensor* x, Tensor* y);
+float network_loss(MemoryArena* arena, Network* net, Tensor* x, Tensor* y);
 Tensor* network_predict(MemoryArena* arena, Network* net, Tensor* x);
 int network_quantize(MemoryArena* arena, Network* net, Tensor* training);
 Tensor* network_predict_int8(MemoryArena* arena, Network* net, Tensor* x);

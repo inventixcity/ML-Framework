@@ -60,7 +60,7 @@ point. The final logit is dequantized for the sigmoid. The class threshold is
 | `frame_00.bin` through the last numbered checkpoint | 4352 each | FP32 probability grid followed by the point table |
 | `frame_int8.bin` | 4352 | Final INT8 grid and point table |
 | `flips.bin` | 4096 | Row-major mask, 1 where the final FP32 and INT8 classes differ, 0 elsewhere |
-| `metrics.json` | variable | Run configuration, timing, measured accuracy, flip counts and weight storage |
+| `metrics.json` | variable | Run configuration, timing, measured accuracy, flip counts, weight storage and `loss`: the training-set MSE at each numbered frame |
 
 Frame fields use single bytes. Offsets 0 through 4095 are the 64-by-64 grid,
 left to right and top to bottom, with one byte per cell centre, `round(255 * p)`.
