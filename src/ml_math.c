@@ -12,10 +12,14 @@
 #define ML_X86_FAMILY 0
 #endif
 
-#if ML_X86_FAMILY && defined(__GNUC__)
+#if ML_X86_FAMILY && defined(__GNUC__) && !defined(ML_DISABLE_SIMD)
 #define ML_GNU_X86 1
 #else
 #define ML_GNU_X86 0
+#endif
+
+#if defined(ML_REQUIRE_X86_DISPATCH) && !ML_GNU_X86
+#error SIMD=avx2 requires an x86 GCC or Clang target
 #endif
 
 #if ML_GNU_X86
@@ -29,7 +33,7 @@
 #define ML_HAS_OPENMP 0
 #endif
 
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if !defined(ML_DISABLE_SIMD) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #define ML_ARM_NEON 1
 #include <arm_neon.h>
 #else
@@ -50,7 +54,9 @@ static MlGemmConfig g_gemm_cfg = {
 };
 static int g_gemm_cfg_initialized = 0;
 
+#if ML_GNU_X86
 static int ml_runtime_has_avx2_fma(void);
+#endif
 
 static int ml_get_env_int(const char* name, int default_value) {
     const char* v = getenv(name);
@@ -594,12 +600,6 @@ Tensor* tensor_matmul_blocked(MemoryArena* arena, const Tensor* a, const Tensor*
     return out;
 }
 
-static int ml_force_scalar_backend(void) {
-    const char* v = getenv("ML_MATMUL_BACKEND");
-    if (!v) return 0;
-    return (strcmp(v, "scalar") == 0);
-}
-
 static int ml_force_backend(const char* name) {
     const char* v = getenv("ML_MATMUL_BACKEND");
     if (!v || !name) return 0;
@@ -670,22 +670,18 @@ Tensor* tensor_matmul(MemoryArena* arena, const Tensor* a, const Tensor* b) {
     if (!matmul_validate(a, b, &M, &K, &N)) return NULL;
 
     // Use cache-tiled scalar GEMM for medium and large matrix sizes.
-    if ((M >= 32 && N >= 32 && K >= 32) && !ml_force_scalar_backend()) {
+    if ((M >= 32 && N >= 32 && K >= 32) && !ml_force_backend("scalar")) {
         Tensor* out = tensor_matmul_blocked(arena, a, b);
         if (out) return out;
     }
     return tensor_matmul_scalar(arena, a, b);
 }
 
-static int ml_runtime_has_avx2_fma(void) {
 #if ML_GNU_X86
+static int ml_runtime_has_avx2_fma(void) {
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-#else
-    return 0;
-#endif
 }
 
-#if ML_GNU_X86
 __attribute__((target("avx2,fma")))
 static Tensor* tensor_matmul_avx2_fma(MemoryArena* arena, const Tensor* a, const Tensor* b) {
     int M = 0, K = 0, N = 0;
@@ -810,7 +806,7 @@ static Tensor* tensor_matmul_cblas(MemoryArena* arena, const Tensor* a, const Te
 #endif
 
 Tensor* tensor_matmul_simd(MemoryArena* arena, const Tensor* a, const Tensor* b) {
-    if (ml_force_scalar_backend()) {
+    if (ml_force_backend("scalar")) {
         g_last_backend = ML_MATMUL_BACKEND_SCALAR;
         return tensor_matmul_scalar(arena, a, b);
     }

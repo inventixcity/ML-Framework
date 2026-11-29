@@ -12,6 +12,18 @@ endif
 
 ifeq ($(OS),Windows_NT)
 EXE = .exe
+ifneq ($(findstring windows-msvc,$(shell $(CC) -dumpmachine)),)
+TARGET = --target=$(shell gcc -dumpmachine)
+endif
+endif
+
+SIMD ?= auto
+ifeq ($(SIMD),scalar)
+CPPFLAGS += -DML_DISABLE_SIMD
+else ifeq ($(SIMD),avx2)
+CPPFLAGS += -DML_REQUIRE_X86_DISPATCH
+else ifneq ($(SIMD),auto)
+$(error SIMD must be auto, scalar or avx2)
 endif
 
 LIB = build/libmlframe.a
@@ -26,13 +38,13 @@ build:
 	mkdir -p build
 
 build/%.o: src/%.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -MMD -MP -c $< -o $@
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 -MMD -MP -c $< -o $@
 
 $(LIB): $(OBJECTS)
 	$(AR) rcs $@ $^
 
 build/tests$(EXE): $(TESTS) $(wildcard tests/*.h include/*.h) $(LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
 test: build/tests$(EXE)
 	./$<
@@ -40,7 +52,7 @@ test: build/tests$(EXE)
 examples: $(EXAMPLES)
 
 build/%$(EXE): examples/%.c $(wildcard examples/*.h include/*.h) $(LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $< $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $< $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:
 	rm -rf build
