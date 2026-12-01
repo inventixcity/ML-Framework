@@ -47,10 +47,13 @@ $(LIB): $(OBJECTS)
 build/tests$(EXE): $(TESTS) $(MOONS) $(wildcard tests/*.h include/*.h examples/*.h examples/moons/*.h) $(LIB)
 	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(MOONS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: build/tests$(EXE) build/xor$(EXE)
+test: build/tests$(EXE) build/xor$(EXE) build/moons$(EXE)
 	./$<
 	./build/xor$(EXE) > build/xor-loss.txt
 	awk -f tests/xor.awk build/xor-loss.txt
+	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-a > /dev/null
+	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-b > /dev/null
+	awk -f tests/layers.awk build/moons-a/metrics.json build/moons-b/metrics.json
 
 examples: $(EXAMPLES)
 
