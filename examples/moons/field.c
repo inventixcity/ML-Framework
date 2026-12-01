@@ -30,6 +30,13 @@ void field_generate(Field* field, uint32_t* rng) {
     field->top = ymax + 3 * field->dy;
 }
 
+static void grid_row(const Field* field, int row, Tensor* x) {
+    for (int col = 0; col < SIDE; col++) {
+        x->data[2 * col] = field->left + (col + 0.5f) * field->dx;
+        x->data[2 * col + 1] = field->top - (row + 0.5f) * field->dy;
+    }
+}
+
 int field_evaluate(MemoryArena* arena, const Field* field, Network* net, int int8,
                    uint8_t frame[FRAME_BYTES]) {
     size_t mark = arena_checkpoint(arena);
@@ -42,10 +49,7 @@ int field_evaluate(MemoryArena* arena, const Field* field, Network* net, int int
         if (points) {
             memcpy(x->data, field->xy, sizeof(field->xy));
         } else {
-            for (int col = 0; col < SIDE; col++) {
-                x->data[2 * col] = field->left + (col + 0.5f) * field->dx;
-                x->data[2 * col + 1] = field->top - (row + 0.5f) * field->dy;
-            }
+            grid_row(field, row, x);
         }
         Tensor* p = int8 ? network_predict_int8(arena, net, x) : network_predict(arena, net, x);
         if (!p) return 0;
@@ -65,4 +69,18 @@ int field_evaluate(MemoryArena* arena, const Field* field, Network* net, int int
         arena_restore(arena, mark);
     }
     return 1;
+}
+
+int field_layer_error(MemoryArena* arena, const Field* field, Network* net,
+                      LayerError errors[LAYERS]) {
+    memset(errors, 0, LAYERS * sizeof(*errors));
+    size_t mark = arena_checkpoint(arena);
+    int ok = 1;
+    for (int row = 0; ok && row < SIDE; row++) {
+        Tensor* x = tensor_create(arena, 2, (int[]){SIDE, 2});
+        if (x) grid_row(field, row, x);
+        ok = x && network_layer_error(arena, net, x, errors);
+        arena_restore(arena, mark);
+    }
+    return ok;
 }

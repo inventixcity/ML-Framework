@@ -16,5 +16,8 @@ typedef struct {
 void field_generate(Field* field, uint32_t* rng);
 int field_evaluate(MemoryArena* arena, const Field* field, Network* net, int int8,
                    uint8_t frame[FRAME_BYTES]);
+// Accumulates per-layer INT8 error over the grid cell centres, starting from zero.
+int field_layer_error(MemoryArena* arena, const Field* field, Network* net,
+                      LayerError errors[LAYERS]);
 
 #endif

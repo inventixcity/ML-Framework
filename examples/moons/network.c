@@ -65,7 +65,8 @@ int network_quantize(MemoryArena* arena, Network* net, Tensor* training) {
     return 1;
 }
 
-Tensor* network_predict_int8(MemoryArena* arena, Network* net, Tensor* x) {
+static Tensor* predict_int8(MemoryArena* arena, Network* net, Tensor* x,
+                            Tensor* const* reference, LayerError* errors) {
     int rows = x->shape[0];
     QuantizedLinearLayer* first = net->quantized[0];
     QuantParamsI8 input = {first->input_scale, first->input_zero_point};
@@ -76,6 +77,17 @@ Tensor* network_predict_int8(MemoryArena* arena, Network* net, Tensor* x) {
         int count = rows * layer->out_features;
         int8_t* next = arena_alloc(arena, (size_t)count);
         if (!next || !layer_linear_forward_int8(layer, q, rows, next, count)) return NULL;
+        if (errors) {
+            // Measure before the ReLU clamp, against the matching FP32 preactivation.
+            if (reference[i]->size != count) return NULL;
+            for (int j = 0; j < count; j++) {
+                double value = (double)layer->output_scale * (next[j] - layer->output_zero_point);
+                double diff = fabs(value - reference[i]->data[j]);
+                if (diff > errors[i].max_abs) errors[i].max_abs = diff;
+                errors[i].sum_sq += diff * diff;
+            }
+            errors[i].count += count;
+        }
         if (i + 1 < LAYERS) {
             for (int j = 0; j < count; j++) {
                 if (next[j] < layer->output_zero_point) next[j] = layer->output_zero_point;
@@ -87,4 +99,21 @@ Tensor* network_predict_int8(MemoryArena* arena, Network* net, Tensor* x) {
     QuantParamsI8 output = {last->output_scale, last->output_zero_point};
     Tensor* logits = tensor_dequantize_i8(arena, 2, (int[]){rows, 1}, q, rows, output);
     return op_sigmoid(arena, logits);
+}
+
+Tensor* network_predict_int8(MemoryArena* arena, Network* net, Tensor* x) {
+    return predict_int8(arena, net, x, NULL, NULL);
+}
+
+int network_layer_error(MemoryArena* arena, Network* net, Tensor* x, LayerError errors[LAYERS]) {
+    size_t mark = arena_checkpoint(arena);
+    Tensor* preactivations[LAYERS];
+    Tensor* h = x;
+    for (int i = 0; i < LAYERS && h; i++) {
+        preactivations[i] = layer_linear_forward(arena, net->layers[i], h);
+        h = preactivations[i] && i + 1 < LAYERS ? op_relu(arena, preactivations[i]) : preactivations[i];
+    }
+    int ok = h && predict_int8(arena, net, x, preactivations, errors) != NULL;
+    arena_restore(arena, mark);
+    return ok;
 }
