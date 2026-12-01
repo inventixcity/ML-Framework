@@ -60,7 +60,7 @@ point. The final logit is dequantized for the sigmoid. The class threshold is
 | `frame_00.bin` through the last numbered checkpoint | 4352 each | FP32 probability grid followed by the point table |
 | `frame_int8.bin` | 4352 | Final INT8 grid and point table |
 | `flips.bin` | 4096 | Row-major mask, 1 where the final FP32 and INT8 classes differ, 0 elsewhere |
-| `metrics.json` | variable | Run configuration, timing, measured accuracy, flip counts, weight storage and `loss`: the training-set MSE at each numbered frame |
+| `metrics.json` | variable | Run configuration, timing, measured accuracy, flip counts, weight storage, `loss`: the training-set MSE at each numbered frame, and per-layer INT8 error in `layers` |
 
 Frame fields use single bytes. Offsets 0 through 4095 are the 64-by-64 grid,
 left to right and top to bottom, with one byte per cell centre, `round(255 * p)`.
@@ -82,6 +82,15 @@ point per output channel. Both counts exclude activation metadata, structures,
 padding and scratch space. Identical inputs on the same build and backend
 reproduce the frames, mask and predictions. `train_ms` measures elapsed training
 time, excluding evaluation and file I/O, and varies between runs.
+
+`layers` holds one object per linear layer, input side first, with
+`max_abs_error` and `rms_error`. Both compare the dequantized INT8 output of
+that layer, before the hidden ReLU clamp, with the FP32 preactivation at the
+4096 grid cell centres. Each path runs end to end from the same inputs, so a
+layer's error includes what earlier quantized layers passed on. Calibration
+covers only the training points, so cells in the margin can saturate and set
+the maximum well above the RMS. Identical inputs on
+the same build and backend reproduce these values.
 
 ## Runtime
 

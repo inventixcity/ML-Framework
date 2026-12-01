@@ -30,6 +30,7 @@ LIB = build/libmlframe.a
 OBJECTS = $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))
 EXAMPLES = $(patsubst examples/%.c,build/%$(EXE),$(wildcard examples/*.c))
 TESTS = $(wildcard tests/*.c)
+MOONS = $(wildcard examples/moons/*.c)
 
 .PHONY: all test examples clean
 all: $(LIB)
@@ -43,18 +44,21 @@ build/%.o: src/%.c | build
 $(LIB): $(OBJECTS)
 	$(AR) rcs $@ $^
 
-build/tests$(EXE): $(TESTS) $(wildcard tests/*.h include/*.h) $(LIB)
-	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+build/tests$(EXE): $(TESTS) $(MOONS) $(wildcard tests/*.h include/*.h examples/*.h examples/moons/*.h) $(LIB)
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $(TESTS) $(MOONS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: build/tests$(EXE) build/xor$(EXE)
+test: build/tests$(EXE) build/xor$(EXE) build/moons$(EXE)
 	./$<
 	./build/xor$(EXE) > build/xor-loss.txt
 	awk -f tests/xor.awk build/xor-loss.txt
+	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-a > /dev/null
+	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-b > /dev/null
+	awk -f tests/layers.awk build/moons-a/metrics.json build/moons-b/metrics.json
 
 examples: $(EXAMPLES)
 
-build/moons$(EXE): examples/moons.c $(wildcard examples/moons/*.c examples/moons/*.h examples/*.h include/*.h) $(LIB)
-	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 examples/moons.c $(wildcard examples/moons/*.c) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+build/moons$(EXE): examples/moons.c $(MOONS) $(wildcard examples/moons/*.h examples/*.h include/*.h) $(LIB)
+	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 examples/moons.c $(MOONS) $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/%$(EXE): examples/%.c $(wildcard examples/*.h include/*.h) $(LIB)
 	$(CC) $(TARGET) $(CPPFLAGS) $(CFLAGS) -std=c11 $< $(LIB) $(LDFLAGS) $(LDLIBS) -o $@

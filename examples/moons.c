@@ -99,7 +99,7 @@ static void compare_frames(const uint8_t* fp32, uint8_t* int8, uint8_t* flips, M
 }
 
 static int write_metrics(const Options* opts, const Network* net, const Metrics* m,
-                         const float* losses) {
+                         const float* losses, const LayerError* errors) {
     int weights = 0, channels = 0;
     for (int i = 0; i < LAYERS; i++) {
         weights += net->layers[i]->weights->size;
@@ -121,7 +121,7 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
     const char* compiler = "gcc";
     int major = __GNUC__, minor = __GNUC_MINOR__, patch = __GNUC_PATCHLEVEL__;
 #endif
-    size_t cap = 768 + (size_t)opts->checkpoints * 16;
+    size_t cap = 768 + (size_t)opts->checkpoints * 16 + LAYERS * 64;
     char* json = malloc(cap);
     if (!json) return 0;
     int len = snprintf(json, cap,
@@ -136,6 +136,12 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
     // One training-set MSE per exported frame, in frame order.
     for (int i = 0; len > 0 && (size_t)len < cap && i < opts->checkpoints; i++) {
         len += snprintf(json + len, cap - (size_t)len, "%s%.6f", i ? "," : "", losses[i]);
+    }
+    // Grid-wide error of each dequantized INT8 layer output against FP32.
+    for (int i = 0; len > 0 && (size_t)len < cap && i < LAYERS; i++) {
+        len += snprintf(json + len, cap - (size_t)len, "%s{\"max_abs_error\":%.6f,\"rms_error\":%.6f}",
+                        i ? "," : "],\"layers\":[", errors[i].max_abs,
+                        sqrt(errors[i].sum_sq / errors[i].count));
     }
     if (len > 0 && (size_t)len < cap) len += snprintf(json + len, cap - (size_t)len, "]}\n");
     int ok = len > 0 && (size_t)len < cap &&
@@ -189,6 +195,12 @@ static int produce(const Options* opts) {
     if (!network_quantize(&arena, &net, x)) return 0;
     if (!field_evaluate(&arena, &field, &net, 1, int8)) return 0;
     compare_frames(fp32, int8, flips, &m);
+    LayerError errors[LAYERS];
+    if (!field_layer_error(&arena, &field, &net, errors)) return 0;
+    for (int i = 0; i < LAYERS; i++) {
+        if (errors[i].count <= 0 || !isfinite(errors[i].max_abs) ||
+            !isfinite(errors[i].sum_sq)) return 0;
+    }
     if (!write_bytes("frame_int8.bin", int8, sizeof(int8)) ||
         !write_bytes("flips.bin", flips, sizeof(flips))) return 0;
 
@@ -200,7 +212,7 @@ static int produce(const Options* opts) {
             break;
         }
     }
-    return write_metrics(opts, &net, &m, losses);
+    return write_metrics(opts, &net, &m, losses, errors);
 }
 
 int main(int argc, char** argv) {

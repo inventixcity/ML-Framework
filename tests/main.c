@@ -8,6 +8,7 @@ int main(void) {
         {"INT8 linear", test_int8_linear},
         {"arena", test_arena},
         {"tensor", test_tensor},
+        {"moons layer error", test_moons_layer_error},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
