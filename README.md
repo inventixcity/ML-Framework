@@ -92,6 +92,34 @@ covers only the training points, so cells in the margin can saturate and set
 the maximum well above the RMS. Identical inputs on
 the same build and backend reproduce these values.
 
+### Seed sweep
+
+`--sweep FIRST:LAST` trains every seed in the inclusive range with the same
+`--epochs` and writes nothing to disk. It prints one CSV row per seed, then
+`mean`, `median` and `max` rows over the per-seed rows. A median over an even
+number of seeds averages the middle two. The columns match the fields of the
+same names in `metrics.json`, and a seed's row equals that seed's export at the
+same epoch count. `--sweep` cannot be combined with `--seed`, `--checkpoints`
+or `--out`.
+
+```console
+$ ./build/moons --sweep 20261124:20261130
+seed,grid_flips,point_flips,fp32_test_acc,int8_test_acc
+20261124,21,0,1.000000,1.000000
+20261125,104,0,1.000000,1.000000
+20261126,29,0,1.000000,1.000000
+20261127,28,0,1.000000,1.000000
+20261128,32,0,1.000000,1.000000
+20261129,23,0,1.000000,1.000000
+20261130,34,0,1.000000,1.000000
+mean,38.714,0.000,1.000000,1.000000
+median,29.000,0.000,1.000000,1.000000
+max,104.000,0.000,1.000000,1.000000
+```
+
+The counts above come from a GCC build with the AVX2 backend. Other compilers
+and backends can round differently and move a few grid cells.
+
 ## Runtime
 
 - `ml_core.h` defines a single-owner bump arena and dense row-major tensors with up to four dimensions. Allocations are 32-byte aligned. A checkpoint marks the offset to restore after a training step.
