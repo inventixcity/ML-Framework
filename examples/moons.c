@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     double train_ms;
     int grid_flips, point_flips, fp_correct, int8_correct;
+    size_t arena_peak;
 } Metrics;
 
 typedef struct {
@@ -154,7 +155,7 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
     const char* compiler = "gcc";
     int major = __GNUC__, minor = __GNUC_MINOR__, patch = __GNUC_PATCHLEVEL__;
 #endif
-    size_t cap = 768 + (size_t)opts->checkpoints * 16 + LAYERS * 64;
+    size_t cap = 800 + (size_t)opts->checkpoints * 16 + LAYERS * 64;
     char* json = malloc(cap);
     if (!json) return 0;
     int len = snprintf(json, cap,
@@ -176,7 +177,9 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
                         i ? "," : "],\"layers\":[", errors[i].max_abs,
                         sqrt(errors[i].sum_sq / errors[i].count));
     }
-    if (len > 0 && (size_t)len < cap) len += snprintf(json + len, cap - (size_t)len, "]}\n");
+    if (len > 0 && (size_t)len < cap) {
+        len += snprintf(json + len, cap - (size_t)len, "],\"arena_peak_bytes\":%zu}\n", m->arena_peak);
+    }
     int ok = len > 0 && (size_t)len < cap &&
              write_bytes(".moons-writing/metrics.json", json, (size_t)len);
     if (ok && rename(".moons-writing/metrics.json", "metrics.json") != 0) {
@@ -191,7 +194,8 @@ static int write_metrics(const Options* opts, const Network* net, const Metrics*
 // Trains one seed and compares its final FP32 and INT8 classes. An export
 // also writes every checkpoint frame, the loss beside it and per-layer error.
 static int run_seed(Run* run, const Options* opts, uint32_t seed, int export) {
-    static unsigned char storage[256 * 1024];
+    // Aligned so the peak counts no leading padding and is the same every run.
+    static _Alignas(ML_ALIGNMENT) unsigned char storage[256 * 1024];
     MemoryArena* arena = &run->arena;
     arena_init(arena, storage, sizeof(storage));
     uint32_t rng = seed;
@@ -243,6 +247,7 @@ static int run_seed(Run* run, const Options* opts, uint32_t seed, int export) {
         if (run->errors[i].count <= 0 || !isfinite(run->errors[i].max_abs) ||
             !isfinite(run->errors[i].sum_sq)) return 0;
     }
+    m->arena_peak = arena_peak(arena);
     return 1;
 }
 
