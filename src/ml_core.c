@@ -8,6 +8,7 @@ void arena_init(MemoryArena* arena, void* backing_buffer, size_t size) {
     arena->buffer = (uint8_t*)backing_buffer;
     arena->size = size;
     arena->offset = 0;
+    arena->peak = 0;
 }
 
 void* arena_alloc(MemoryArena* arena, size_t size) {
@@ -27,6 +28,7 @@ void* arena_alloc(MemoryArena* arena, size_t size) {
 
     uint8_t* aligned_ptr = arena->buffer + arena->offset + offset_padding;
     arena->offset += total_alloc_size;
+    if (arena->offset > arena->peak) arena->peak = arena->offset;
 
     return aligned_ptr;
 }
@@ -45,6 +47,10 @@ void arena_restore(MemoryArena* arena, size_t checkpoint) {
     if (checkpoint <= arena->size) {
         arena->offset = checkpoint;
     }
+}
+
+size_t arena_peak(const MemoryArena* arena) {
+    return arena ? arena->peak : 0;
 }
 
 // --- Tensor Implementation ---

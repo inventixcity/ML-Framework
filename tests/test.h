@@ -15,6 +15,7 @@ int test_io(void);
 int test_quantization(void);
 int test_int8_linear(void);
 int test_arena(void);
+int test_arena_peak(void);
 int test_tensor(void);
 int test_moons_layer_error(void);
 

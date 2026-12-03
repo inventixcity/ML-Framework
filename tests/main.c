@@ -7,6 +7,7 @@ int main(void) {
         {"INT8 round-trip", test_quantization},
         {"INT8 linear", test_int8_linear},
         {"arena", test_arena},
+        {"arena peak", test_arena_peak},
         {"tensor", test_tensor},
         {"moons layer error", test_moons_layer_error},
     };

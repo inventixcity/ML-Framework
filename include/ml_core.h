@@ -14,6 +14,7 @@ typedef struct {
     uint8_t* buffer;
     size_t size;
     size_t offset;
+    size_t peak;    // Highest offset since arena_init; restore and reset keep it
 } MemoryArena;
 
 void arena_init(MemoryArena* arena, void* backing_buffer, size_t size);
@@ -21,6 +22,7 @@ void* arena_alloc(MemoryArena* arena, size_t size);
 void arena_reset(MemoryArena* arena);
 size_t arena_checkpoint(const MemoryArena* arena);
 void arena_restore(MemoryArena* arena, size_t checkpoint);
+size_t arena_peak(const MemoryArena* arena);
 
 // --- Tensor ---
 typedef struct Tensor {
