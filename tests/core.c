@@ -2,6 +2,39 @@
 #include "ml_core.h"
 #include <limits.h>
 
+int test_arena_peak(void) {
+    _Alignas(ML_ALIGNMENT) unsigned char storage[4 * ML_ALIGNMENT];
+    MemoryArena arena;
+    arena_init(&arena, storage, sizeof(storage));
+    CHECK(arena_peak(&arena) == 0 && arena_peak(NULL) == 0);
+    CHECK(arena_alloc(&arena, 1));
+    size_t mark = arena_checkpoint(&arena);
+    CHECK(arena_peak(&arena) == 1);
+    CHECK(arena_alloc(&arena, 2 * ML_ALIGNMENT));
+    CHECK(arena_peak(&arena) == 3 * ML_ALIGNMENT);
+    // Restoring rewinds the offset but keeps the high-water mark.
+    arena_restore(&arena, mark);
+    CHECK(arena.offset == 1 && arena_peak(&arena) == 3 * ML_ALIGNMENT);
+    CHECK(arena_alloc(&arena, 1));
+    CHECK(arena_peak(&arena) == 3 * ML_ALIGNMENT);
+    arena_reset(&arena);
+    CHECK(arena.offset == 0 && arena_peak(&arena) == 3 * ML_ALIGNMENT);
+    // A refused allocation leaves both the offset and the peak alone.
+    CHECK(arena_alloc(&arena, 3 * ML_ALIGNMENT + 1));
+    size_t used = arena.offset;
+    CHECK(arena_peak(&arena) == used);
+    CHECK(!arena_alloc(&arena, sizeof(storage)));
+    CHECK(!arena_alloc(&arena, SIZE_MAX));
+    CHECK(arena.offset == used && arena_peak(&arena) == used);
+    // Filling the arena exactly reaches its size.
+    arena_reset(&arena);
+    CHECK(arena_alloc(&arena, sizeof(storage)));
+    CHECK(arena_peak(&arena) == sizeof(storage));
+    arena_init(&arena, storage, sizeof(storage));
+    CHECK(arena_peak(&arena) == 0);
+    return 1;
+}
+
 int test_arena(void) {
     _Alignas(ML_ALIGNMENT) unsigned char storage[256];
     MemoryArena arena;

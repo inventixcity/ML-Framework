@@ -54,6 +54,7 @@ test: build/tests$(EXE) build/xor$(EXE) build/moons$(EXE)
 	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-a > /dev/null
 	./build/moons$(EXE) --seed 7 --epochs 100 --checkpoints 2 --out build/moons-b > /dev/null
 	awk -f tests/layers.awk build/moons-a/metrics.json build/moons-b/metrics.json
+	awk -f tests/arena.awk build/moons-a/metrics.json build/moons-b/metrics.json
 	./build/moons$(EXE) --sweep 4:9 --epochs 100 > build/sweep-a.csv
 	./build/moons$(EXE) --sweep 4:9 --epochs 100 > build/sweep-b.csv
 	cmp build/sweep-a.csv build/sweep-b.csv
